@@ -12,9 +12,11 @@ CONF=$(realpath "${1:?Usage: bash simulate.sh [--prepare-only] campaign.conf}")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
 BETA_GRID=()
+MODEL=ising
 source "$CONF"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
+[[ "$MODEL" == ising || "$MODEL" == z2 ]] || fail "Choose MODEL=ising or z2."
 for field in N_THERM N_SWEEPS MEASURE_EVERY BASE_SEED MAX_JOBS; do
     value=${!field:-}
     [[ "$value" =~ ^(0|[1-9][0-9]{0,9})$ ]] || fail "$field must be a nonnegative C integer."
@@ -23,20 +25,42 @@ for field in N_THERM N_SWEEPS MEASURE_EVERY BASE_SEED MAX_JOBS; do
         (( value > 0 )) || fail "$field must be positive."
     fi
 done
-[[ "${ALGORITHM:-}" == metropolis || "${ALGORITHM:-}" == wolff ]] || fail "Choose ALGORITHM=metropolis or wolff."
-SIGMA=${SIGMA:-0}
-LAMBDA=${LAMBDA:-0}
-NOISE_MODE=${NOISE_MODE:-independent}
-[[ "$NOISE_MODE" == independent || "$NOISE_MODE" == shared_sweep ]] || fail "Choose NOISE_MODE=independent or shared_sweep."
-awk -v s="$SIGMA" -v l="$LAMBDA" -v a="$ALGORITHM" 'BEGIN {
-    number="^[0-9]+([.][0-9]*)?([eE][+-]?[0-9]+)?$|^[.][0-9]+([eE][+-]?[0-9]+)?$";
-    exit !(s ~ number && l ~ number && s+0 < 1e308 && l+0 < 1e307 &&
-           !(s>0 && l>0) && !(a=="wolff" && (s>0 || l>0)));
-}' || fail "Invalid SIGMA/LAMBDA: use one finite nonnegative perturbation; Wolff requires both zero."
-if [[ "$NOISE_MODE" == shared_sweep ]]; then
-    [[ "$ALGORITHM" == metropolis ]] && awk -v l="$LAMBDA" 'BEGIN { exit !(l == 0) }' || fail "shared_sweep requires Metropolis and LAMBDA=0."
+if [[ "$MODEL" == ising ]]; then
+    max_size=1290
+    [[ "${ALGORITHM:-}" == metropolis || "${ALGORITHM:-}" == wolff ]] || fail "Choose ALGORITHM=metropolis or wolff."
+    SIGMA=${SIGMA:-0}
+    LAMBDA=${LAMBDA:-0}
+    NOISE_MODE=${NOISE_MODE:-independent}
+    [[ "$NOISE_MODE" == independent || "$NOISE_MODE" == shared_sweep ]] || fail "Choose NOISE_MODE=independent or shared_sweep."
+    awk -v s="$SIGMA" -v l="$LAMBDA" -v a="$ALGORITHM" 'BEGIN {
+        number="^[0-9]+([.][0-9]*)?([eE][+-]?[0-9]+)?$|^[.][0-9]+([eE][+-]?[0-9]+)?$";
+        exit !(s ~ number && l ~ number && s+0 < 1e308 && l+0 < 1e307 &&
+               !(s>0 && l>0) && !(a=="wolff" && (s>0 || l>0)));
+    }' || fail "Invalid SIGMA/LAMBDA: use one finite nonnegative perturbation; Wolff requires both zero."
+    if [[ "$NOISE_MODE" == shared_sweep ]]; then
+        [[ "$ALGORITHM" == metropolis ]] && awk -v l="$LAMBDA" 'BEGIN { exit !(l == 0) }' || fail "shared_sweep requires Metropolis and LAMBDA=0."
+    fi
+else
+    max_size=512
+    [[ ${ALGORITHM:-metropolis} == metropolis && ${SIGMA:-0} == 0 && ${LAMBDA:-0} == 0 ]] ||
+        fail "MODEL=z2 currently supports clean Metropolis runs (SIGMA=0 and LAMBDA=0)."
+    START=${START:-random}
+    case "$START" in
+        random|ordered|alternating) ;;
+        *) fail "Choose START=random, ordered or alternating." ;;
+    esac
 fi
 [[ ${#BETA_GRID[@]} -gt 0 ]] || fail "BETA_GRID is empty."
+
+declare -A therm_by_size=()
+for setting in ${N_THERM_BY_L:-}; do
+    [[ "$setting" =~ ^([1-9][0-9]{0,3}):(0|[1-9][0-9]{0,9})$ ]] ||
+        fail 'Use N_THERM_BY_L="32:100000 48:200000".'
+    size=${BASH_REMATCH[1]}
+    therm=${BASH_REMATCH[2]}
+    (( therm <= 2147483647 )) || fail "Thermalization for L=$size is too large."
+    therm_by_size[$size]=$therm
+done
 
 # Unlisted sizes use one chain. N_SWEEPS is the total per (L,beta).
 declare -A replicas_by_size=()
@@ -72,12 +96,16 @@ declare -A seen seen_size
 for row in "${BETA_GRID[@]}"; do
     read -r -a values <<< "$row"
     L=${values[0]:-}
-    # L^3 must fit the C simulator's signed integer site count.
-    [[ "$L" =~ ^[1-9][0-9]{0,3}$ ]] && (( L >= 2 && L <= 1290 )) || fail "Invalid lattice size: $L."
+    # Each executable has its own signed integer index limit.
+    [[ "$L" =~ ^[1-9][0-9]{0,3}$ ]] && (( L >= 2 && L <= max_size )) || fail "Invalid lattice size: $L."
     (( ${#values[@]} >= 2 )) || fail "Missing beta values for L=$L."
     seen_size[$L]=1
     replicas=${replicas_by_size[$L]:-1}
     sweeps=$((N_SWEEPS / replicas))
+    therm=${therm_by_size[$L]:-$N_THERM}
+    if [[ "$MODEL" == z2 ]] && (( MEASURE_EVERY > sweeps )); then
+        fail "MEASURE_EVERY exceeds the production sweeps per replica for L=$L."
+    fi
     for beta in "${values[@]:1}"; do
         awk -v b="$beta" 'BEGIN { exit !(b ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/ && b+0 < 1e308) }' || fail "Invalid beta: $beta."
         for (( replica=0; replica<replicas; replica++ )); do
@@ -90,17 +118,30 @@ for row in "${BETA_GRID[@]}"; do
             seen[$name]=1
             input="$BATCH/inputs/$name.in"
             data="$BATCH/results/${name}_data.dat"
-            config="$BATCH/results/${name}_config.dat"
+            config=
+            start=random
+            if [[ "$MODEL" == ising ]]; then
+                config="$BATCH/results/${name}_config.dat"
+            elif [[ "$START" != alternating ]]; then
+                start=$START
+            elif (( replica % 2 == 0 )); then
+                start=ordered
+            fi
             log="$BATCH/results/$name.log"
             (( ${#config} <= 511 && ${#data} <= 511 )) || fail "Output path exceeds the C input format's 511-character limit."
             cat > "$input" <<EOF
 L = $L
 beta = $beta
-n_therm = $N_THERM
+n_therm = $therm
 n_sweeps = $sweeps
 measure_every = $MEASURE_EVERY
 seed = $seed
-start = random
+start = $start
+EOF
+            if [[ "$MODEL" == z2 ]]; then
+                printf 'data_file = %s\n' "$data" >> "$input"
+            else
+                cat >> "$input" <<EOF
 algorithm = $ALGORITHM
 config_file = $config
 data_file = $data
@@ -108,7 +149,8 @@ sigma = $SIGMA
 lambda = $LAMBDA
 noise_mode = $NOISE_MODE
 EOF
-            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,PENDING,\n' "$name" "$L" "$beta" "$seed" "$N_THERM" "$sweeps" "$MEASURE_EVERY" "$input" "$data" "$config" "$log" >> "$BATCH/runs.csv"
+            fi
+            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,PENDING,\n' "$name" "$L" "$beta" "$seed" "$therm" "$sweeps" "$MEASURE_EVERY" "$input" "$data" "$config" "$log" >> "$BATCH/runs.csv"
             run_id=$((run_id + 1))
         done
     done
@@ -124,7 +166,7 @@ if $prepare_only; then
     exit 0
 fi
 python3 cluster/check_seeds.py "$BATCH/inputs" --against "${SEED_HISTORY[@]}"
-make ising
+make "$MODEL"
 echo "Prepared $run_id simulations; at most $MAX_JOBS run together."
 
 pids=()
@@ -154,11 +196,15 @@ wait_batch() {
 # Larger lattices go first; seeds retain their order in BETA_GRID.
 while IFS=, read -r name L beta seed therm sweeps every input data config log status code; do
     echo "START $name"
-    ./ising "$input" > "$log" 2>&1 &
+    "./$MODEL" "$input" > "$log" 2>&1 &
     pids+=("$!"); names+=("$name")
     if (( ${#pids[@]} >= MAX_JOBS )); then wait_batch; fi
 done < <(tail -n +2 "$BATCH/runs.csv" | sort -t, -k2,2nr)
 wait_batch
 echo "All $run_id simulations completed successfully."
-echo "Inspect blocking plateaus, then set BLOCK_SIZES in $BATCH/campaign.conf."
-echo "Analyse with: bash analyse.sh $BATCH"
+if [[ "$MODEL" == ising ]]; then
+    echo "Inspect blocking plateaus, then set BLOCK_SIZES in $BATCH/campaign.conf."
+    echo "Analyse with: bash analyse.sh $BATCH"
+else
+    echo "See z2_gauge/README.md for energy cumulant analysis."
+fi

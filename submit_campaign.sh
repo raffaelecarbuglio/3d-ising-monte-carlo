@@ -15,16 +15,22 @@ cd "$ROOT"
 
 if $retry; then
     BATCH=$argument
-    [[ -d "$BATCH/slurm/status" && -x "$BATCH/ising" ]] || fail "Not a prepared Slurm campaign: $BATCH"
+    [[ -d "$BATCH/slurm/status" ]] || fail "Not a prepared Slurm campaign: $BATCH"
     CONF=$BATCH/campaign.conf
 else
-    [[ -x "$ROOT/ising" ]] || fail "Build ising on a compute node with make ising first."
     CONF=$argument
 fi
 command -v sbatch > /dev/null || fail "Run this on a Slurm login node."
 
 BETA_GRID=()
+MODEL=ising
 source "$CONF"
+[[ "$MODEL" == ising || "$MODEL" == z2 ]] || fail "Choose MODEL=ising or z2."
+if $retry; then
+    [[ -x "$BATCH/$MODEL" ]] || fail "Missing saved $MODEL executable in $BATCH."
+else
+    [[ -x "$ROOT/$MODEL" ]] || fail "Build $MODEL on a compute node with make $MODEL first."
+fi
 partitions=${SLURM_PARTITIONS:-levante,mefisto,zefiro}
 default_time=${SLURM_TIME:-1-00:00:00}
 array_limit=${SLURM_MAX_RUNNING:-}
@@ -41,7 +47,7 @@ done
 if ! $retry; then
     BATCH=$(bash "$ROOT/simulate.sh" --prepare-only "$CONF")
     echo "Batch directory: $BATCH"
-    cp -- "$ROOT/ising" "$BATCH/ising"
+    cp -- "$ROOT/$MODEL" "$BATCH/$MODEL"
     mkdir -p "$BATCH/slurm/status"
     awk -F, -v directory="$BATCH/slurm" 'NR > 1 { print $1 >> (directory "/L" $2 ".txt") }' "$BATCH/runs.csv"
 fi
@@ -93,10 +99,14 @@ for list in "${task_lists[@]}"; do
         --cpus-per-task=1 --hint=nomultithread --mem-per-cpu=1G \
         --time="${times[$size]:-$default_time}" --array="$indices" \
         --job-name="$job_prefix-L$size" --chdir="$BATCH" \
-        --output="$BATCH/slurm/L$size-%A_%a.log" "$ROOT/cluster/campaign_task.sh" "$list") ||
+        --output="$BATCH/slurm/L$size-%A_%a.log" "$ROOT/cluster/campaign_task.sh" "$MODEL" "$list") ||
         fail "Submission failed for L=$size. The campaign is saved in $BATCH."
     printf '%s\t%s\n' "$size" "$job" >> "$BATCH/slurm/jobs.tsv"
     printf 'L=%s: submitted %d task(s) as job %s\n' "$size" "${#pending[@]}" "$job"
 done
 
-echo "After the arrays finish, analyse with: bash analyse.sh $BATCH"
+if [[ "$MODEL" == ising ]]; then
+    echo "After the arrays finish, analyse with: bash analyse.sh $BATCH"
+else
+    echo "See z2_gauge/README.md for energy cumulant analysis."
+fi

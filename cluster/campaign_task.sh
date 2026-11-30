@@ -2,6 +2,11 @@
 # Slurm starts each task in the shared campaign directory.
 set -euo pipefail
 
+model=ising
+if (( $# == 2 )); then
+    model=$1
+    shift
+fi
 list=${1:?Expected an array task list}
 line=$((${SLURM_ARRAY_TASK_ID:?Expected a Slurm array index} + 1))
 name=$(sed -n "${line}{p;q;}" "$list")
@@ -28,7 +33,7 @@ for file in "results/${name}_data.dat" "results/${name}_config.dat" "results/$na
 done
 
 exit_code=0
-./ising "inputs/$name.in" > "results/$name.log" 2>&1 || exit_code=$?
+"./$model" "inputs/$name.in" > "results/$name.log" 2>&1 || exit_code=$?
 printf '%s\n' "$exit_code" > "$status.tmp"
 mv -- "$status.tmp" "$status"
 exit "$exit_code"

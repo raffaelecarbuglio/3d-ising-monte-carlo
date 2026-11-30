@@ -18,6 +18,21 @@ The example is a short demonstration, not a production run or an assessment
 of adequate thermalisation. An existing data file is never overwritten:
 choose a different `data_file` for each new run.
 
+## Run on Magellano
+
+Build with `make z2` on a compute node, then submit the pilot from the repository:
+
+```bash
+bash submit_campaign.sh campaigns/z2_pilot.conf
+```
+
+Each size has its own Slurm array. The pilot saves ordered (`r0`) and random
+(`r1`) energy histories. Use `sacct -j JOB_ID -X -o JobID,State,Elapsed`
+to check replica times. Once the pilot supports the runtime and thermalization
+settings in `campaigns/z2_clean.conf`, submit it with the same launcher.
+Choose a fresh `BASE_SEED` for a new batch, or use
+`bash submit_campaign.sh --retry BATCH` to rerun incomplete replicas.
+
 ## Files and suggested reading order
 
 1. `z2.h`: the lattice and the public functions.

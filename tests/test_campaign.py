@@ -24,6 +24,9 @@ class CampaignTests(unittest.TestCase):
         (self.root / "cluster").mkdir()
         shutil.copy(PROJECT / "cluster/check_seeds.py", self.root / "cluster")
         shutil.copy(PROJECT / "cluster/campaign_task.sh", self.root / "cluster")
+        (self.root / "z2_gauge").mkdir()
+        for name in ("main_z2.c", "z2.c", "z2.h"):
+            shutil.copy(PROJECT / "z2_gauge" / name, self.root / "z2_gauge")
         self.conf = self.root / "tiny.conf"
         self.settings = '''ALGORITHM=metropolis
 SIGMA=5
@@ -96,8 +99,15 @@ REFERENCE=""
         self.assertNotEqual(self.run_script("analyse.sh", batch).returncode, 0)
 
     def test_slurm_arrays_share_results_and_retry_only_incomplete_replicas(self):
-        subprocess.run(["make", "ising"], cwd=self.root, capture_output=True, check=True)
-        self.conf.write_text(self.settings + 'REPLICAS_BY_L="6:2"\n'
+        self.check_slurm_retry("ising", self.settings)
+
+    def test_z2_slurm_arrays_and_retry_use_gauge_inputs(self):
+        settings = self.settings.replace("SIGMA=5", "MODEL=z2\nSTART=alternating\nN_THERM_BY_L=\"6:200\"")
+        self.check_slurm_retry("z2", settings)
+
+    def check_slurm_retry(self, model, settings):
+        subprocess.run(["make", model], cwd=self.root, capture_output=True, check=True)
+        self.conf.write_text(settings + 'REPLICAS_BY_L="6:2"\n'
                              'SLURM_TIME_BY_L="6:04:00:00"\nSLURM_MAX_RUNNING=2\n')
         tools = self.root / "stub_bin"
         tools.mkdir()
@@ -119,6 +129,7 @@ print(1234)
         submission = self.run_script("submit_campaign.sh", self.conf, env=env)
         self.assertEqual(submission.returncode, 0, submission.stdout + submission.stderr)
         batch, = self.batches()
+        self.assertTrue((batch / model).is_file())
         arrays = [json.loads(line) for line in submissions.read_text().splitlines()]
         self.assertEqual(len(arrays), 2)
         for args in arrays:
@@ -129,7 +140,7 @@ print(1234)
         self.assertIn("--time=04:00:00", arrays[1])
 
         def run_task(args, index):
-            command = ["bash", *args[-2:]]
+            command = ["bash", *args[-3:]]
             task_env = dict(os.environ, SLURM_ARRAY_TASK_ID=str(index))
             subprocess.run(command, cwd=batch, env=task_env, check=True, timeout=10)
 
@@ -139,9 +150,10 @@ print(1234)
         partial_name = Path(arrays[1][-1]).read_text().splitlines()[1]
         partial_data = batch / "results" / (partial_name + "_data.dat")
         partial_data.write_text("interrupted simulation")
-        refused = self.run_script("analyse.sh", batch)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("OK for every simulation", refused.stderr)
+        if model == "ising":
+            refused = self.run_script("analyse.sh", batch)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("OK for every simulation", refused.stderr)
         refused_retry = self.run_script("submit_campaign.sh", "--retry", batch,
                                         env=dict(env, ACTIVE_JOB="1234_1"))
         self.assertNotEqual(refused_retry.returncode, 0)
@@ -155,11 +167,17 @@ print(1234)
         run_task(arrays[2], 1)
         archived, = (batch / "slurm" / "attempts").glob(f"*/{partial_data.name}")
         self.assertEqual(archived.read_text(), "interrupted simulation")
+        self.assertEqual(len(list((batch / "results").glob("*_data.dat"))), 4)
+        if model == "z2":
+            energy = partial_data.read_text()
+            self.assertIn("# start = random", energy)
+            self.assertIn("# n_therm = 200", energy)
+            self.assertEqual(sum(not line.startswith("#") for line in energy.splitlines()), 512)
+            return
         result = self.run_script("analyse.sh", batch)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         rows = list(csv.DictReader((batch / "runs.csv").read_text().splitlines()))
         self.assertEqual([r["status"] for r in rows], ["OK"] * 4)
-        self.assertEqual(len(list((batch / "results").glob("*_data.dat"))), 4)
         self.assertTrue((batch / "u_vs_rxi.png").is_file())
 
     def test_preflight_rejects_reused_seeds_and_colliding_points(self):
