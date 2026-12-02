@@ -11,6 +11,15 @@ static int site_at(int L, int x, int y, int z)
     return (((z + L) % L) * L + (y + L) % L) * L + (x + L) % L;
 }
 
+static void check_cached_plaquettes(const GaugeLattice *g)
+{
+    for (int site = 0; site < g->volume; site++) {
+        assert(g->plaquettes[3 * site]     == z2_plaquette(g, site, 1, 2));
+        assert(g->plaquettes[3 * site + 1] == z2_plaquette(g, site, 2, 0));
+        assert(g->plaquettes[3 * site + 2] == z2_plaquette(g, site, 0, 1));
+    }
+}
+
 static void test_geometry(int L)
 {
     GaugeLattice g;
@@ -19,12 +28,19 @@ static void test_geometry(int L)
     assert(created);
 
     z2_fill_ordered(&g);
+    check_cached_plaquettes(&g);
     assert(z2_total_energy(&g) == -3 * g.volume);
     g.links[0] = -1;
     assert(z2_total_energy(&g) == -3 * g.volume + 8);
 
     pcg32_seed(&rng, 1234 + L);
     z2_fill_random(&g, &rng);
+    check_cached_plaquettes(&g);
+    const double probability[3] = {1.0, 0.3, 0.09};
+    for (int sweep = 0; sweep < 10; sweep++) {
+        z2_metropolis_sweep(&g, probability, &rng);
+        check_cached_plaquettes(&g);
+    }
 
     /* Check every link, including all links crossing periodic boundaries. */
     for (int site = 0; site < g.volume; site++) {

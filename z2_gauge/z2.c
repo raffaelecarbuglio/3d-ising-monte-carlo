@@ -33,8 +33,9 @@ int z2_create(GaugeLattice *g, int L)
     g->L = L;
     g->volume = L * L * L;
     g->links = malloc((size_t)(3 * g->volume) * sizeof(*g->links));
+    g->plaquettes = malloc((size_t)(3 * g->volume) * sizeof(*g->plaquettes));
     g->neighbors = malloc((size_t)g->volume * sizeof(*g->neighbors));
-    if (g->links == NULL || g->neighbors == NULL) {
+    if (g->links == NULL || g->plaquettes == NULL || g->neighbors == NULL) {
         fprintf(stderr, "Not enough memory for the lattice.\n");
         z2_destroy(g);
         return 0;
@@ -52,20 +53,29 @@ int z2_create(GaugeLattice *g, int L)
 void z2_destroy(GaugeLattice *g)
 {
     free(g->links);
+    free(g->plaquettes);
     free(g->neighbors);
     *g = (GaugeLattice){0};
 }
 
 void z2_fill_ordered(GaugeLattice *g)
 {
-    for (int i = 0; i < 3 * g->volume; i++)
+    for (int i = 0; i < 3 * g->volume; i++) {
         g->links[i] = 1;
+        g->plaquettes[i] = 1;
+    }
 }
 
 void z2_fill_random(GaugeLattice *g, Pcg32 *rng)
 {
     for (int i = 0; i < 3 * g->volume; i++)
         g->links[i] = pcg32_bit(rng) ? 1 : -1;
+
+    for (int site = 0; site < g->volume; site++) {
+        g->plaquettes[3 * site]     = z2_plaquette(g, site, 1, 2);
+        g->plaquettes[3 * site + 1] = z2_plaquette(g, site, 2, 0);
+        g->plaquettes[3 * site + 2] = z2_plaquette(g, site, 0, 1);
+    }
 }
 
 /* Each direction has a pair of entries, backward first and forward second. */
@@ -135,10 +145,24 @@ SweepResult z2_metropolis_sweep(GaugeLattice *g, const double probability[3],
                 continue;
 
             result.proposed++;
-            int dE = z2_delta_energy(g, site, mu);
+            /* The link borders two squares in each of the mu-nu and mu-rho planes.
+               A square's index uses the direction perpendicular to its plane. */
+            int nu = (mu + 1) % 3;
+            int rho = (mu + 2) % 3;
+            int squares[4] = {
+                3 * site + rho,
+                3 * neighbor(g, site, nu, -1) + rho,
+                3 * site + nu,
+                3 * neighbor(g, site, rho, -1) + nu
+            };
+            int dE = 0;
+            for (int i = 0; i < 4; i++)
+                dE += 2 * g->plaquettes[squares[i]];
 
             if (dE <= 0 || pcg32_uniform(rng) < probability[dE / 4]) {
                 g->links[3 * site + mu] *= -1;
+                for (int i = 0; i < 4; i++)
+                    g->plaquettes[squares[i]] *= -1;
                 result.accepted++;
             }
         }
