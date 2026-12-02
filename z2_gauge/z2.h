@@ -10,6 +10,7 @@ typedef struct {
     int L;
     int volume;      /* L^3 sites */
     int *links;      /* links[3 * site + mu], mu = 0, 1, 2 */
+    signed char *plaquettes;  /* Three signs per site, in the yz, zx, xy planes. */
     int (*neighbors)[6];  /* One row per site: -x, +x, -y, +y, -z, +z. */
 } GaugeLattice;
 
