@@ -40,9 +40,9 @@ bash analyse.sh runs/YOUR_BATCH
 
 If a submission fails or a replica exits early, wait for the campaign's queued
 tasks to finish and run `bash submit_campaign.sh --retry runs/YOUR_BATCH`.
-Z2 replicas with a checkpoint resume in place. Otherwise the task starts from
-its original input and saves earlier partial files under `slurm/attempts/`.
-The analysis requires a successful exit and a measurement file for every replica.
+This resubmits incomplete replicas from their original inputs. Earlier partial
+files are saved under `slurm/attempts/`. The analysis requires a successful exit
+and a measurement file for every replica.
 
 ## Submit a small fixed-node job
 

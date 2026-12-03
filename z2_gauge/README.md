@@ -31,24 +31,20 @@ Each size has its own Slurm array. The pilot saves ordered (`r0`) and random
 to check replica times. Once the pilot supports the runtime and thermalization
 settings in `campaigns/z2_clean.conf`, submit it with the same launcher.
 Choose a fresh `BASE_SEED` for a new batch, or use
-`bash submit_campaign.sh --retry BATCH` to retry incomplete replicas.
+`bash submit_campaign.sh --retry BATCH` to rerun incomplete replicas.
 
-## Resume an interrupted run
+## Restart from a saved configuration
 
-The simulator saves a checkpoint every 100,000 sweeps, at the end of
-thermalisation, and at the end of production. Keep the original input,
-executable, data, and its `<data_file>.checkpoint` together.
+With `config_file` set, Z2 saves the links and the sweep count every
+100,000 production sweeps and at the end. Campaigns set this field automatically.
 
-For a campaign, `--retry` resumes replicas with a checkpoint. To resume a
-standalone run after the original process has stopped:
-
-```bash
-./z2 input.dat --resume
-```
-
-The simulator reads the saved links, random generator and sweep count.
-It removes measurements beyond the checkpoint and regenerates them while
-finishing the original sweep count.
+After the original job stops, copy its input. Set `start = restart`,
+`n_therm = 0`, a fresh `seed`, and the number of additional `n_sweeps`.
+Keep the same `config_file` and choose a new `data_file`. Run `./z2 restart.in`
+(on a compute node for long runs). The fresh seed starts the random generator
+and the header records the saved sweep count as `initial_sweep`. If a job was
+interrupted, use the original measurements only through that saved sweep
+when combining the two segments.
 
 ## Files and suggested reading order
 
@@ -103,7 +99,7 @@ production. Skipped visits are excluded.
 
 ## Input
 
-Keep these fields in this order, without comments or extra fields:
+Keep these fields in order, without comments. `config_file` is optional for fresh runs.
 
 ```text
 L = 8
@@ -114,6 +110,7 @@ measure_every = 10
 seed = 12345
 start = ordered
 data_file = data/z2_energy.dat
+config_file = data/z2_config.dat
 ```
 
 - `L`: integer from 2 to 512. The lattice stores 3 links and 6 neighbor indices per site.
@@ -123,7 +120,7 @@ data_file = data/z2_energy.dat
 - `measure_every`: integer from 1 to `n_sweeps`. If it does not divide
   `n_sweeps`, the final incomplete measurement interval produces no row.
 - `seed`: nonnegative integer used by the existing PCG32 implementation.
-- `start`: `ordered` (all links +1) or `random` (independent random signs).
+- `start`: `ordered`, `random`, or `restart` from `config_file`.
 - `data_file`: a new output filename, without spaces. Its parent directory
   must already exist. Paths are relative to the directory you run from.
 
@@ -134,7 +131,7 @@ link indices and total energies within the same integer type.
 
 The header records the run parameters. Each data row contains the exact
 integer total energy. Data row `k` corresponds to production sweep
-`k * measure_every`, with the first data row numbered 1. Divide the energy
+`initial_sweep + k * measure_every`, with the first data row numbered 1. Divide the energy
 by `3 * L**3` to get the energy per plaquette. Output is flushed every 1024
 measurements and when the file closes.
 

@@ -6,3 +6,4 @@ measure_every = 10
 seed = 12345
 start = ordered
 data_file = data/z2_energy.dat
+config_file = data/z2_config.dat

@@ -23,7 +23,8 @@ int z2_create(GaugeLattice *g, int L);
 void z2_destroy(GaugeLattice *g);
 void z2_fill_ordered(GaugeLattice *g);
 void z2_fill_random(GaugeLattice *g, Pcg32 *rng);
-void z2_rebuild_plaquettes(GaugeLattice *g);
+int z2_save_configuration(const char *filename, const GaugeLattice *g, int sweeps);
+int z2_load_configuration(const char *filename, GaugeLattice *g, int *sweeps);
 
 /* site = (z * L + y) * L + x; mu and nu are distinct directions. */
 int z2_plaquette(const GaugeLattice *g, int site, int mu, int nu);

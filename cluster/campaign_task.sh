@@ -20,26 +20,20 @@ if [[ -f "$status" && $(<"$status") == 0 ]]; then
     exit 0
 fi
 
-data="results/${name}_data.dat"
-args=("inputs/$name.in")
-if [[ "$model" == z2 && -f "$data.checkpoint" ]]; then
-    args+=(--resume)
-else
-    # Keep the previous attempt when there is no saved state to resume.
-    archive=
-    for file in "$data" "results/${name}_config.dat" "results/$name.log"; do
-        if [[ -e "$file" ]]; then
-            if [[ -z "$archive" ]]; then
-                mkdir -p slurm/attempts
-                archive=$(mktemp -d "slurm/attempts/$name.XXXXXX")
-            fi
-            mv -- "$file" "$archive/"
+# A retry starts from the original input and keeps the previous attempt's files.
+archive=
+for file in "results/${name}_data.dat" "results/${name}_config.dat" "results/$name.log"; do
+    if [[ -e "$file" ]]; then
+        if [[ -z "$archive" ]]; then
+            mkdir -p slurm/attempts
+            archive=$(mktemp -d "slurm/attempts/$name.XXXXXX")
         fi
-    done
-fi
+        mv -- "$file" "$archive/"
+    fi
+done
 
 exit_code=0
-"./$model" "${args[@]}" >> "results/$name.log" 2>&1 || exit_code=$?
+"./$model" "inputs/$name.in" > "results/$name.log" 2>&1 || exit_code=$?
 printf '%s\n' "$exit_code" > "$status.tmp"
 mv -- "$status.tmp" "$status"
 exit "$exit_code"
