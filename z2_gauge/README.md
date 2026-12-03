@@ -35,7 +35,7 @@ Choose a fresh `BASE_SEED` for a new batch, or use
 
 ## Restart from a saved configuration
 
-With `config_file` set, Z2 saves the links and the sweep count every
+Z2 saves the links and the sweep count every
 100,000 production sweeps and at the end. Campaigns set this field automatically.
 
 After the original job stops, copy its input. Set `start = restart`,
@@ -99,7 +99,7 @@ production. Skipped visits are excluded.
 
 ## Input
 
-Keep these fields in order, without comments. `config_file` is optional for fresh runs.
+Keep these required fields in order, without comments.
 
 ```text
 L = 8
@@ -109,8 +109,8 @@ n_sweeps = 5000
 measure_every = 10
 seed = 12345
 start = ordered
-data_file = data/z2_energy.dat
 config_file = data/z2_config.dat
+data_file = data/z2_energy.dat
 ```
 
 - `L`: integer from 2 to 512. The lattice stores 3 links and 6 neighbor indices per site.

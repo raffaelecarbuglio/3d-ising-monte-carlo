@@ -14,15 +14,15 @@ typedef struct {
     int measure_every;
     int seed;
     char start[16];
-    char data_file[512];
     char config_file[512];
+    char data_file[512];
 } Parameters;
 
 /* Keep the same simple, fixed-order input format as the Ising example. */
 static int read_input(const char *filename, Parameters *p)
 {
     FILE *file = fopen(filename, "r");
-    char extra[16];
+    char extra;
 
     if (file == NULL) {
         fprintf(stderr, "Cannot open input file '%s'.\n", filename);
@@ -32,18 +32,14 @@ static int read_input(const char *filename, Parameters *p)
     int fields = fscanf(file,
                         " L = %d beta = %lf n_therm = %d n_sweeps = %d"
                         " measure_every = %d seed = %d start = %15s"
-                        " data_file = %511s",
+                        " config_file = %511s data_file = %511s",
                         &p->L, &p->beta, &p->n_therm, &p->n_sweeps,
-                        &p->measure_every, &p->seed, p->start, p->data_file);
-    p->config_file[0] = '\0';
-    int trailing = fscanf(file, " %15s", extra);
-    if (trailing == 1 && strcmp(extra, "config_file") == 0
-        && fscanf(file, " = %511s", p->config_file) == 1)
-        trailing = fscanf(file, " %15s", extra);
+                        &p->measure_every, &p->seed, p->start, p->config_file, p->data_file);
+    int trailing = fscanf(file, " %c", &extra);
     int read_error = ferror(file);
     int close_error = fclose(file);
 
-    if (fields != 8 || trailing != EOF || read_error || close_error != 0) {
+    if (fields != 9 || trailing != EOF || read_error || close_error != 0) {
         fprintf(stderr, "Invalid input format; use z2_gauge/input_example.dat as a model.\n");
         return 0;
     }
@@ -62,13 +58,9 @@ static int read_input(const char *filename, Parameters *p)
                 "1 <= measure_every <= n_sweeps.\n");
         return 0;
     }
-    int restart = strcmp(p->start, "restart") == 0;
-    if (!restart && strcmp(p->start, "ordered") != 0 && strcmp(p->start, "random") != 0) {
+    if (strcmp(p->start, "ordered") != 0 && strcmp(p->start, "random") != 0
+        && strcmp(p->start, "restart") != 0) {
         fprintf(stderr, "start must be ordered, random or restart.\n");
-        return 0;
-    }
-    if (restart && !p->config_file[0]) {
-        fprintf(stderr, "start = restart requires config_file.\n");
         return 0;
     }
     if (strcmp(p->config_file, p->data_file) == 0) {
@@ -163,8 +155,7 @@ static int run_simulation(const Parameters *p)
             }
         }
 
-        if (p->config_file[0] &&
-            (production_sweep % save_every == 0 || production_sweep == p->n_sweeps)) {
+        if (production_sweep % save_every == 0 || production_sweep == p->n_sweeps) {
             int total_sweeps = previous_sweeps + production_sweep;
             if (fflush(data) != 0 || !z2_save_configuration(p->config_file, &g, total_sweeps)) {
                 fprintf(stderr, "Cannot save configuration '%s'.\n", p->config_file);

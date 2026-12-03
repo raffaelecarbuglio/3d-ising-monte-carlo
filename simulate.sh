@@ -139,7 +139,7 @@ seed = $seed
 start = $start
 EOF
             if [[ "$MODEL" == z2 ]]; then
-                printf 'data_file = %s\nconfig_file = %s\n' "$data" "$config" >> "$input"
+                printf 'config_file = %s\ndata_file = %s\n' "$config" "$data" >> "$input"
             else
                 cat >> "$input" <<EOF
 algorithm = $ALGORITHM
