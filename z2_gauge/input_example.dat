@@ -5,4 +5,5 @@ n_sweeps = 5000
 measure_every = 10
 seed = 12345
 start = ordered
+config_file = data/z2_config.dat
 data_file = data/z2_energy.dat

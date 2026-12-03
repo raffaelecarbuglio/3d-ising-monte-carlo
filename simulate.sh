@@ -118,14 +118,14 @@ for row in "${BETA_GRID[@]}"; do
             seen[$name]=1
             input="$BATCH/inputs/$name.in"
             data="$BATCH/results/${name}_data.dat"
-            config=
+            config="$BATCH/results/${name}_config.dat"
             start=random
-            if [[ "$MODEL" == ising ]]; then
-                config="$BATCH/results/${name}_config.dat"
-            elif [[ "$START" != alternating ]]; then
-                start=$START
-            elif (( replica % 2 == 0 )); then
-                start=ordered
+            if [[ "$MODEL" == z2 ]]; then
+                if [[ "$START" != alternating ]]; then
+                    start=$START
+                elif (( replica % 2 == 0 )); then
+                    start=ordered
+                fi
             fi
             log="$BATCH/results/$name.log"
             (( ${#config} <= 511 && ${#data} <= 511 )) || fail "Output path exceeds the C input format's 511-character limit."
@@ -139,7 +139,7 @@ seed = $seed
 start = $start
 EOF
             if [[ "$MODEL" == z2 ]]; then
-                printf 'data_file = %s\n' "$data" >> "$input"
+                printf 'config_file = %s\ndata_file = %s\n' "$config" "$data" >> "$input"
             else
                 cat >> "$input" <<EOF
 algorithm = $ALGORITHM

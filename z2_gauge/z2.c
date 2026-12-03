@@ -1,7 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "z2.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 /* Find a neighbor by coordinates while building the table. */
 static int neighbor_index(const GaugeLattice *g, int site, int direction, int step)
@@ -66,16 +70,69 @@ void z2_fill_ordered(GaugeLattice *g)
     }
 }
 
-void z2_fill_random(GaugeLattice *g, Pcg32 *rng)
+static void rebuild_plaquettes(GaugeLattice *g)
 {
-    for (int i = 0; i < 3 * g->volume; i++)
-        g->links[i] = pcg32_bit(rng) ? 1 : -1;
-
     for (int site = 0; site < g->volume; site++) {
         g->plaquettes[3 * site]     = z2_plaquette(g, site, 1, 2);
         g->plaquettes[3 * site + 1] = z2_plaquette(g, site, 2, 0);
         g->plaquettes[3 * site + 2] = z2_plaquette(g, site, 0, 1);
     }
+}
+
+void z2_fill_random(GaugeLattice *g, Pcg32 *rng)
+{
+    for (int i = 0; i < 3 * g->volume; i++)
+        g->links[i] = pcg32_bit(rng) ? 1 : -1;
+    rebuild_plaquettes(g);
+}
+
+int z2_save_configuration(const char *filename, const GaugeLattice *g, int sweeps)
+{
+    char temporary[strlen(filename) + sizeof(".tmp.XXXXXX")];
+    snprintf(temporary, sizeof(temporary), "%s.tmp.XXXXXX", filename);
+    int descriptor = mkstemp(temporary);
+    if (descriptor < 0)
+        return 0;
+    FILE *file = fdopen(descriptor, "w");
+    if (file == NULL) {
+        close(descriptor);
+        remove(temporary);
+        return 0;
+    }
+
+    int ok = fprintf(file, "L %d\nproduction_sweeps %d\nlinks\n", g->L, sweeps) >= 0;
+    for (int i = 0; ok && i < 3 * g->volume; i++)
+        ok = fputc(g->links[i] > 0 ? '+' : '-', file) != EOF;
+    if (fclose(file) != 0)
+        ok = 0;
+
+    /* Keep the previous configuration if the write was interrupted. */
+    if (ok && rename(temporary, filename) == 0)
+        return 1;
+    remove(temporary);
+    return 0;
+}
+
+int z2_load_configuration(const char *filename, GaugeLattice *g, int *sweeps)
+{
+    FILE *file = fopen(filename, "r");
+    if (file == NULL)
+        return 0;
+
+    int L;
+    char label[6];
+    int ok = fscanf(file, "L %d production_sweeps %d %5s ", &L, sweeps, label) == 3
+          && L == g->L && *sweeps >= 0 && strcmp(label, "links") == 0;
+    for (int i = 0; ok && i < 3 * g->volume; i++) {
+        int sign = fgetc(file);
+        ok = sign == '+' || sign == '-';
+        g->links[i] = sign == '+' ? 1 : -1;
+    }
+    ok = ok && fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (ok)
+        rebuild_plaquettes(g);
+    return ok;
 }
 
 /* Each direction has a pair of entries, backward first and forward second. */

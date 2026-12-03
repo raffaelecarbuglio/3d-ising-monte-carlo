@@ -1,5 +1,6 @@
 #include "z2.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@ typedef struct {
     int measure_every;
     int seed;
     char start[16];
+    char config_file[512];
     char data_file[512];
 } Parameters;
 
@@ -30,14 +32,14 @@ static int read_input(const char *filename, Parameters *p)
     int fields = fscanf(file,
                         " L = %d beta = %lf n_therm = %d n_sweeps = %d"
                         " measure_every = %d seed = %d start = %15s"
-                        " data_file = %511s",
+                        " config_file = %511s data_file = %511s",
                         &p->L, &p->beta, &p->n_therm, &p->n_sweeps,
-                        &p->measure_every, &p->seed, p->start, p->data_file);
+                        &p->measure_every, &p->seed, p->start, p->config_file, p->data_file);
     int trailing = fscanf(file, " %c", &extra);
     int read_error = ferror(file);
     int close_error = fclose(file);
 
-    if (fields != 8 || trailing != EOF || read_error || close_error != 0) {
+    if (fields != 9 || trailing != EOF || read_error || close_error != 0) {
         fprintf(stderr, "Invalid input format; use z2_gauge/input_example.dat as a model.\n");
         return 0;
     }
@@ -56,8 +58,13 @@ static int read_input(const char *filename, Parameters *p)
                 "1 <= measure_every <= n_sweeps.\n");
         return 0;
     }
-    if (strcmp(p->start, "ordered") != 0 && strcmp(p->start, "random") != 0) {
-        fprintf(stderr, "start must be ordered or random.\n");
+    if (strcmp(p->start, "ordered") != 0 && strcmp(p->start, "random") != 0
+        && strcmp(p->start, "restart") != 0) {
+        fprintf(stderr, "start must be ordered, random or restart.\n");
+        return 0;
+    }
+    if (strcmp(p->config_file, p->data_file) == 0) {
+        fprintf(stderr, "config_file and data_file must differ.\n");
         return 0;
     }
     return 1;
@@ -65,6 +72,7 @@ static int read_input(const char *filename, Parameters *p)
 
 static int run_simulation(const Parameters *p)
 {
+    const int save_every = 100000;  /* Production sweeps. */
     const int flush_every = 1024;  /* Measured rows, not sweeps. */
     /* The only positive flip costs are 4 and 8, and beta is fixed for the run. */
     const double probability[3] = {1.0, exp(-4.0 * p->beta), exp(-8.0 * p->beta)};
@@ -73,6 +81,7 @@ static int run_simulation(const Parameters *p)
     long long proposed = 0;
     long long accepted = 0;
     int ok = 1;
+    int previous_sweeps = 0;
 
     if (!z2_create(&g, p->L))
         return 0;
@@ -80,8 +89,15 @@ static int run_simulation(const Parameters *p)
     pcg32_seed(&rng, p->seed);
     if (strcmp(p->start, "ordered") == 0)
         z2_fill_ordered(&g);
-    else
+    else if (strcmp(p->start, "random") == 0)
         z2_fill_random(&g, &rng);
+    else if (!z2_load_configuration(p->config_file, &g, &previous_sweeps)
+             || previous_sweeps > INT_MAX - p->n_sweeps) {
+        fprintf(stderr, "Cannot restart from '%s'; check L and the sweep count.\n",
+                p->config_file);
+        z2_destroy(&g);
+        return 0;
+    }
 
     /* C11 exclusive creation protects previous measurements. */
     FILE *data = fopen(p->data_file, "wx");
@@ -98,11 +114,12 @@ static int run_simulation(const Parameters *p)
                 "# E = -sum_p P_p; probability proportional to exp(-beta*E)\n"
                 "# L = %d\n# beta = %.17g\n# seed = %d\n# start = %s\n"
                 "# n_therm = %d\n# n_sweeps = %d\n# measure_every = %d\n"
+                "# initial_sweep = %d\n"
                 "# sweep: one pass over 3*L^3 links; 50%% chance to propose a flip\n"
-                "# measurement row k (starting at 1) is production sweep k*measure_every\n"
+                "# measurement row k (starting at 1) is production sweep initial_sweep + k*measure_every\n"
                 "# columns: total_energy\n",
                 p->L, p->beta, p->seed, p->start,
-                p->n_therm, p->n_sweeps, p->measure_every) < 0
+                p->n_therm, p->n_sweeps, p->measure_every, previous_sweeps) < 0
         || fflush(data) != 0) {
         fprintf(stderr, "Cannot write the data header.\n");
         fclose(data);
@@ -133,6 +150,15 @@ static int run_simulation(const Parameters *p)
             if (fprintf(data, "%d\n", energy) < 0
                 || (row % flush_every == 0 && fflush(data) != 0)) {
                 fprintf(stderr, "Error writing measurements.\n");
+                ok = 0;
+                break;
+            }
+        }
+
+        if (production_sweep % save_every == 0 || production_sweep == p->n_sweeps) {
+            int total_sweeps = previous_sweeps + production_sweep;
+            if (fflush(data) != 0 || !z2_save_configuration(p->config_file, &g, total_sweeps)) {
+                fprintf(stderr, "Cannot save configuration '%s'.\n", p->config_file);
                 ok = 0;
                 break;
             }
