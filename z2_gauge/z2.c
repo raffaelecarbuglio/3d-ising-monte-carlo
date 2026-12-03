@@ -70,7 +70,11 @@ void z2_fill_random(GaugeLattice *g, Pcg32 *rng)
 {
     for (int i = 0; i < 3 * g->volume; i++)
         g->links[i] = pcg32_bit(rng) ? 1 : -1;
+    z2_rebuild_plaquettes(g);
+}
 
+void z2_rebuild_plaquettes(GaugeLattice *g)
+{
     for (int site = 0; site < g->volume; site++) {
         g->plaquettes[3 * site]     = z2_plaquette(g, site, 1, 2);
         g->plaquettes[3 * site + 1] = z2_plaquette(g, site, 2, 0);

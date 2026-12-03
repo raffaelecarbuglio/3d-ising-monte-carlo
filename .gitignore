@@ -1,5 +1,6 @@
 *.o
 *.tmp
+*.checkpoint
 ising
 z2
 /tests/test_ising

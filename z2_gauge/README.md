@@ -31,7 +31,24 @@ Each size has its own Slurm array. The pilot saves ordered (`r0`) and random
 to check replica times. Once the pilot supports the runtime and thermalization
 settings in `campaigns/z2_clean.conf`, submit it with the same launcher.
 Choose a fresh `BASE_SEED` for a new batch, or use
-`bash submit_campaign.sh --retry BATCH` to rerun incomplete replicas.
+`bash submit_campaign.sh --retry BATCH` to retry incomplete replicas.
+
+## Resume an interrupted run
+
+The simulator saves a checkpoint every 100,000 sweeps, at the end of
+thermalisation, and at the end of production. Keep the original input,
+executable, data, and its `<data_file>.checkpoint` together.
+
+For a campaign, `--retry` resumes replicas with a checkpoint. To resume a
+standalone run after the original process has stopped:
+
+```bash
+./z2 input.dat --resume
+```
+
+The simulator reads the saved links, random generator and sweep count.
+It removes measurements beyond the checkpoint and regenerates them while
+finishing the original sweep count.
 
 ## Files and suggested reading order
 

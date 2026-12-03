@@ -23,6 +23,7 @@ int z2_create(GaugeLattice *g, int L);
 void z2_destroy(GaugeLattice *g);
 void z2_fill_ordered(GaugeLattice *g);
 void z2_fill_random(GaugeLattice *g, Pcg32 *rng);
+void z2_rebuild_plaquettes(GaugeLattice *g);
 
 /* site = (z * L + y) * L + x; mu and nu are distinct directions. */
 int z2_plaquette(const GaugeLattice *g, int site, int mu, int nu);

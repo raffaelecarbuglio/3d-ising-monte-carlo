@@ -173,6 +173,14 @@ print(1234)
             self.assertIn("# start = random", energy)
             self.assertIn("# n_therm = 200", energy)
             self.assertEqual(sum(not line.startswith("#") for line in energy.splitlines()), 512)
+            # Simulate a job stopping after its final checkpoint, before marking success.
+            status = batch / "slurm" / "status" / (partial_name + ".exit")
+            status.unlink()
+            partial_data.write_text(energy + "-100\n-")
+            run_task(arrays[2], 1)
+            self.assertEqual(partial_data.read_text(), energy)
+            self.assertIn("Resuming at sweep 512",
+                          (batch / "results" / (partial_name + ".log")).read_text())
             return
         result = self.run_script("analyse.sh", batch)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
