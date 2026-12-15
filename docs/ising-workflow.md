@@ -29,8 +29,13 @@ status table there. Each `BETA_GRID` row contains `L` followed by explicit beta 
 Seeds are `BASE_SEED`, `BASE_SEED+1`, etc., in grid order; larger lattices launch first,
 in groups of up to `MAX_JOBS`. An unsuccessful group stops the campaign before the next group.
 
-Optionally set `REPLICAS_BY_L="48:2 64:4"` to split only those sizes into
-independent chains; unlisted sizes use one. `N_SWEEPS` is the total production
+Set `REPLICAS_BY_L="48:2 64:4"` to choose a default number of independent chains
+per size. Unlisted sizes use one. An optional `beta:replicas` entry overrides
+the default for that point only. For example, with `REPLICAS_BY_L="80:4"`,
+`BETA_GRID=("80 0.221282571429:2 0.221563285714 0.221844:8")` runs 2, 4 and 8
+chains respectively in one batch. Each point must appear only once.
+
+`N_SWEEPS` is the total production
 per `(L,beta)`, divided equally across replicas, and must be divisible by
 `replicas * MEASURE_EVERY`. Each chain gets the full `N_THERM`, a unique seed,
 and `_r0`, `_r1`, ... output names. `MAX_JOBS` limits all running chains together.
