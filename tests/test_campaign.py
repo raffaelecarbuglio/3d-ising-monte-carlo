@@ -98,6 +98,21 @@ REFERENCE=""
         (batch / "results" / (rows[-1]["name"] + "_data.dat")).unlink()
         self.assertNotEqual(self.run_script("analyse.sh", batch).returncode, 0)
 
+    def test_wolff_point_replicas_override_only_one_beta(self):
+        settings = self.settings.replace("metropolis", "wolff").replace("SIGMA=5", "SIGMA=0")
+        self.conf.write_text(settings.replace("4 0.38 0.39", "4 0.21:4 0.22 0.23:1")
+                             + 'REPLICAS_BY_L="4:2"\n')
+        run = self.run_script("simulate.sh", self.conf)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        batch, = self.batches()
+        rows = list(csv.DictReader((batch / "runs.csv").read_text().splitlines()))
+        self.assertEqual([r["beta"] for r in rows], ["0.21"] * 4 + ["0.22"] * 2 + ["0.23", "0.38"])
+        self.assertEqual([int(r["n_sweeps"]) for r in rows], [256] * 4 + [512] * 2 + [1024] * 2)
+        self.assertEqual(len({r["seed"] for r in rows}), 8)
+        result = self.run_script("analyse.sh", batch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(list((batch / "results").glob("*_blocks.txt"))), 4)
+
     def test_slurm_arrays_share_results_and_retry_only_incomplete_replicas(self):
         self.check_slurm_retry("ising", self.settings)
 
@@ -204,6 +219,10 @@ print(1234)
         for settings, message in (
             (self.settings, "Repeated seed 100"),
             (self.settings.replace('"4 0.38 0.39"', '"4 0.38 0.38000000001"'), "filename collision"),
+            (self.settings.replace("0.39", "0.38:2"), "filename collision"),
+            (self.settings.replace("0.39", "0.39:0"), "Invalid replica count"),
+            (self.settings.replace("0.39", "0.39:2:4"), "Invalid replica count"),
+            (self.settings.replace("0.39", "0.39:3"), "divisible"),
             (self.settings.replace("MAX_JOBS=2", "MAX_JOBS=0"), "MAX_JOBS"),
             (self.settings + 'REPLICAS_BY_L="6:3"\n', "divisible"),
             (self.settings + 'REPLICAS_BY_L="6:0"\n', "REPLICAS_BY_L"),

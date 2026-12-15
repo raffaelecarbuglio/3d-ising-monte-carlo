@@ -62,13 +62,12 @@ for setting in ${N_THERM_BY_L:-}; do
     therm_by_size[$size]=$therm
 done
 
-# Unlisted sizes use one chain. N_SWEEPS is the total per (L,beta).
+# Size defaults can be overridden by beta:replicas in BETA_GRID.
 declare -A replicas_by_size=()
 for specification in ${REPLICAS_BY_L:-}; do
     [[ "$specification" =~ ^([1-9][0-9]{0,3}):([1-9][0-9]{0,8})$ ]] || fail "Use REPLICAS_BY_L=\"48:2 64:4\"."
     size=${BASH_REMATCH[1]}; count=${BASH_REMATCH[2]}
     [[ -z ${replicas_by_size[$size]+x} ]] || fail "Repeated replica setting for L=$size."
-    (( N_SWEEPS % (count * MEASURE_EVERY) == 0 )) || fail "N_SWEEPS must be divisible by replicas * MEASURE_EVERY for L=$size."
     replicas_by_size[$size]=$count
 done
 
@@ -100,22 +99,32 @@ for row in "${BETA_GRID[@]}"; do
     [[ "$L" =~ ^[1-9][0-9]{0,3}$ ]] && (( L >= 2 && L <= max_size )) || fail "Invalid lattice size: $L."
     (( ${#values[@]} >= 2 )) || fail "Missing beta values for L=$L."
     seen_size[$L]=1
-    replicas=${replicas_by_size[$L]:-1}
-    sweeps=$((N_SWEEPS / replicas))
     therm=${therm_by_size[$L]:-$N_THERM}
-    if [[ "$MODEL" == z2 ]] && (( MEASURE_EVERY > sweeps )); then
-        fail "MEASURE_EVERY exceeds the production sweeps per replica for L=$L."
-    fi
-    for beta in "${values[@]:1}"; do
+    for point in "${values[@]:1}"; do
+        beta=${point%%:*}
+        replicas=${replicas_by_size[$L]:-1}
+        if [[ "$point" == *:* ]]; then
+            replicas=${point#*:}
+            [[ "$replicas" =~ ^[1-9][0-9]{0,8}$ ]] || fail "Invalid replica count for L=$L, point $point."
+        fi
         awk -v b="$beta" 'BEGIN { exit !(b ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/ && b+0 < 1e308) }' || fail "Invalid beta: $beta."
+        if [[ "$point" == *:* || -n ${replicas_by_size[$L]+x} ]]; then
+            (( N_SWEEPS % (replicas * MEASURE_EVERY) == 0 )) ||
+                fail "N_SWEEPS must be divisible by replicas * MEASURE_EVERY for L=$L beta=$beta."
+        fi
+        sweeps=$((N_SWEEPS / replicas))
+        if [[ "$MODEL" == z2 ]] && (( MEASURE_EVERY > sweeps )); then
+            fail "MEASURE_EVERY exceeds the production sweeps per replica for L=$L."
+        fi
+        beta_name=$(printf '%.9f' "$beta" | tr '.' p)
+        prefix="L${L}_b${beta_name}"
+        [[ -z ${seen[$prefix]+x} ]] || fail "Repeated point or filename collision: $prefix."
+        seen[$prefix]=1
         for (( replica=0; replica<replicas; replica++ )); do
             seed=$((BASE_SEED + run_id))
             (( seed <= 2147483647 )) || fail "Seed range exceeds the C integer limit."
-            beta_name=$(printf '%.9f' "$beta" | tr '.' p)
-            name="L${L}_b${beta_name}"
+            name=$prefix
             if (( replicas > 1 )); then name+="_r$replica"; fi
-            [[ -z ${seen[$name]+x} ]] || fail "Repeated point or filename collision: $name."
-            seen[$name]=1
             input="$BATCH/inputs/$name.in"
             data="$BATCH/results/${name}_data.dat"
             config="$BATCH/results/${name}_config.dat"
