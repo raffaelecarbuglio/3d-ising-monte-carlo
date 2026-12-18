@@ -1,7 +1,6 @@
 #include "z2_gauge/z2.h"
 
 #include <assert.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -38,11 +37,9 @@ static void test_geometry(int L)
     check_cached_plaquettes(&g);
     const double probability[3] = {1.0, 0.3, 0.09};
     for (int sweep = 0; sweep < 10; sweep++) {
-        SweepResult result = z2_metropolis_sweep(&g, probability, 1.0, &rng);
+        SweepResult result = z2_metropolis_sweep(&g, probability, &rng);
         assert(result.proposed == 3 * g.volume);
         assert(result.accepted <= result.proposed);
-        check_cached_plaquettes(&g);
-        z2_metropolis_sweep(&g, probability, 0.5, &rng);
         check_cached_plaquettes(&g);
     }
 
@@ -97,7 +94,8 @@ static void test_geometry(int L)
     printf("PASS: ordered energy, local energy changes, gauge symmetry (L=%d).\n", L);
 }
 
-static void test_zero_beta(void)
+/* With every proposal accepted, each link flips exactly once in a pass. */
+static void test_full_sweep(void)
 {
     GaugeLattice g;
     Pcg32 rng;
@@ -105,24 +103,15 @@ static void test_zero_beta(void)
     assert(created);
     pcg32_seed(&rng, 91234);
     z2_fill_ordered(&g);
-
-    double sum = 0.0;
-    double sum_squared = 0.0;
-    const int samples = 10000;
     const double probability[3] = {1.0, 1.0, 1.0};
-    for (int i = 0; i < samples; i++) {
-        SweepResult result = z2_metropolis_sweep(&g, probability, 0.5, &rng);
-        assert(result.accepted == result.proposed);
-        double energy = z2_total_energy(&g);
-        sum += energy;
-        sum_squared += energy * energy;
-    }
-
-    /* At beta=0, <E>=0 and <E^2>=3 L^3 (here L=3). */
-    assert(fabs(sum / samples) < 0.5);
-    assert(fabs(sum_squared / samples - 3 * g.volume) < 5.0);
+    SweepResult result = z2_metropolis_sweep(&g, probability, &rng);
+    assert(result.proposed == 3 * g.volume);
+    assert(result.accepted == result.proposed);
+    for (int i = 0; i < 3 * g.volume; i++)
+        assert(g.links[i] == -1);
+    check_cached_plaquettes(&g);
     z2_destroy(&g);
-    puts("PASS: beta=0 samples the expected energy moments.");
+    puts("PASS: one proposal per link in a full sweep.");
 }
 
 int main(void)
@@ -130,6 +119,6 @@ int main(void)
     test_geometry(2);
     test_geometry(3);
     test_geometry(4);
-    test_zero_beta();
+    test_full_sweep();
     return EXIT_SUCCESS;
 }
