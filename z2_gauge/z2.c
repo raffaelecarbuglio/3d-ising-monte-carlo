@@ -189,17 +189,21 @@ int z2_total_energy(const GaugeLattice *g)
 }
 
 SweepResult z2_metropolis_sweep(GaugeLattice *g, const double probability[3],
-                                Pcg32 *rng)
+                                double proposal_probability, Pcg32 *rng)
 {
     SweepResult result = {0, 0};
 
     for (int site = 0; site < g->volume; site++) {
         for (int mu = 0; mu < 3; mu++) {
-            /* Give every link a 50% chance to stay unchanged.
-               Without this, at beta=0 a fixed pass would flip every
-               link and leave every plaquette unchanged after a sweep. */
-            if (pcg32_bit(rng) == 0)
+            /* Keep the original random stream for the default probability.
+               At p=1 we need no random draw to decide whether to propose. */
+            if (proposal_probability == 0.5) {
+                if (pcg32_bit(rng) == 0)
+                    continue;
+            } else if (proposal_probability < 1.0
+                       && pcg32_uniform(rng) >= proposal_probability) {
                 continue;
+            }
 
             result.proposed++;
             /* The link borders two squares in each of the mu-nu and mu-rho planes.

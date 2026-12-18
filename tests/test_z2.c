@@ -38,7 +38,11 @@ static void test_geometry(int L)
     check_cached_plaquettes(&g);
     const double probability[3] = {1.0, 0.3, 0.09};
     for (int sweep = 0; sweep < 10; sweep++) {
-        z2_metropolis_sweep(&g, probability, &rng);
+        SweepResult result = z2_metropolis_sweep(&g, probability, 1.0, &rng);
+        assert(result.proposed == 3 * g.volume);
+        assert(result.accepted <= result.proposed);
+        check_cached_plaquettes(&g);
+        z2_metropolis_sweep(&g, probability, 0.5, &rng);
         check_cached_plaquettes(&g);
     }
 
@@ -107,7 +111,7 @@ static void test_zero_beta(void)
     const int samples = 10000;
     const double probability[3] = {1.0, 1.0, 1.0};
     for (int i = 0; i < samples; i++) {
-        SweepResult result = z2_metropolis_sweep(&g, probability, &rng);
+        SweepResult result = z2_metropolis_sweep(&g, probability, 0.5, &rng);
         assert(result.accepted == result.proposed);
         double energy = z2_total_energy(&g);
         sum += energy;

@@ -13,6 +13,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
 BETA_GRID=()
 MODEL=ising
+unset PROPOSAL_PROBABILITY
 source "$CONF"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -26,6 +27,7 @@ for field in N_THERM N_SWEEPS MEASURE_EVERY BASE_SEED MAX_JOBS; do
     fi
 done
 if [[ "$MODEL" == ising ]]; then
+    [[ ! -v PROPOSAL_PROBABILITY ]] || fail "PROPOSAL_PROBABILITY requires MODEL=z2."
     max_size=1290
     [[ "${ALGORITHM:-}" == metropolis || "${ALGORITHM:-}" == wolff ]] || fail "Choose ALGORITHM=metropolis or wolff."
     SIGMA=${SIGMA:-0}
@@ -44,10 +46,15 @@ else
     max_size=512
     [[ ${ALGORITHM:-metropolis} == metropolis && ${SIGMA:-0} == 0 && ${LAMBDA:-0} == 0 ]] ||
         fail "MODEL=z2 currently supports clean Metropolis runs (SIGMA=0 and LAMBDA=0)."
+    if [[ -v PROPOSAL_PROBABILITY ]]; then
+        awk -v p="$PROPOSAL_PROBABILITY" 'BEGIN {
+            exit !(p ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/ && p+0 > 0 && p+0 <= 1)
+        }' || fail "Require 0 < PROPOSAL_PROBABILITY <= 1."
+    fi
     START=${START:-random}
     case "$START" in
-        random|ordered|alternating) ;;
-        *) fail "Choose START=random, ordered or alternating." ;;
+        random|ordered|alternating|balanced) ;;
+        *) fail "Choose START=random, ordered, alternating or balanced." ;;
     esac
 fi
 [[ ${#BETA_GRID[@]} -gt 0 ]] || fail "BETA_GRID is empty."
@@ -116,6 +123,18 @@ for row in "${BETA_GRID[@]}"; do
         if [[ "$MODEL" == z2 ]] && (( MEASURE_EVERY > sweeps )); then
             fail "MEASURE_EVERY exceeds the production sweeps per replica for L=$L."
         fi
+        if [[ "$MODEL" == z2 ]]; then
+            awk -v b="$beta" -v p="${PROPOSAL_PROBABILITY:-0.5}" 'BEGIN { exit (b+0 == 0 && p+0 == 1) }' ||
+                fail "At beta=0, proposing every link freezes the plaquettes."
+            if [[ "$START" == balanced ]]; then
+                (( replicas % 2 == 0 )) || fail "START=balanced requires an even replica count."
+                # Sample the ordered half reproducibly before assigning the simulation seeds.
+                ordered_ids=$(python3 -c '
+import random, sys
+n, seed = map(int, sys.argv[1:])
+print(*random.Random(seed).sample(range(n), n // 2))' "$replicas" "$((BASE_SEED + run_id))")
+            fi
+        fi
         beta_name=$(printf '%.9f' "$beta" | tr '.' p)
         prefix="L${L}_b${beta_name}"
         [[ -z ${seen[$prefix]+x} ]] || fail "Repeated point or filename collision: $prefix."
@@ -130,7 +149,9 @@ for row in "${BETA_GRID[@]}"; do
             config="$BATCH/results/${name}_config.dat"
             start=random
             if [[ "$MODEL" == z2 ]]; then
-                if [[ "$START" != alternating ]]; then
+                if [[ "$START" == balanced ]]; then
+                    if [[ " $ordered_ids " == *" $replica "* ]]; then start=ordered; fi
+                elif [[ "$START" != alternating ]]; then
                     start=$START
                 elif (( replica % 2 == 0 )); then
                     start=ordered
@@ -149,6 +170,9 @@ start = $start
 EOF
             if [[ "$MODEL" == z2 ]]; then
                 printf 'config_file = %s\ndata_file = %s\n' "$config" "$data" >> "$input"
+                if [[ -v PROPOSAL_PROBABILITY ]]; then
+                    printf 'proposal_probability = %s\n' "$PROPOSAL_PROBABILITY" >> "$input"
+                fi
             else
                 cat >> "$input" <<EOF
 algorithm = $ALGORITHM
