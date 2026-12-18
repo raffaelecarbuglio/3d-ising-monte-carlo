@@ -116,6 +116,46 @@ REFERENCE=""
     def test_slurm_arrays_share_results_and_retry_only_incomplete_replicas(self):
         self.check_slurm_retry("ising", self.settings)
 
+    def test_z2_full_proposal_pilot(self):
+        conf = PROJECT / "campaigns/z2_p100_500k.conf"
+        run = self.run_script("simulate.sh", "--prepare-only", conf)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        batch = Path(run.stdout.strip())
+        inputs = [dict(line.split(" = ") for line in f.read_text().splitlines())
+                  for f in (batch / "inputs").glob("*.in")]
+        self.assertEqual(len(inputs), 100)
+        self.assertEqual(len({p["seed"] for p in inputs}), 100)
+        self.assertEqual(sum(p["start"] == "ordered" for p in inputs), 50)
+        self.assertEqual(sum(p["start"] == "random" for p in inputs), 50)
+        for p in inputs:
+            self.assertEqual((p["L"], p["beta"], p["proposal_probability"]),
+                             ("64", "0.760856000", "1"))
+            self.assertEqual((p["n_therm"], p["n_sweeps"], p["measure_every"]),
+                             ("0", "500000", "20"))
+
+    def test_z2_proposal_validation_and_analysis(self):
+        settings = self.settings.replace("SIGMA=5", "MODEL=z2")
+        for value in ("0", "nan", "1.01", "1\nBETA_GRID=('4 0')"):
+            self.conf.write_text(settings + f"PROPOSAL_PROBABILITY={value}\n")
+            self.assertNotEqual(self.run_script("simulate.sh", "--prepare-only", self.conf).returncode, 0)
+
+        self.conf.write_text(settings + 'PROPOSAL_PROBABILITY=1\nBETA_GRID=("4 0.75:2")\n')
+        run = self.run_script("simulate.sh", self.conf)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        batch, = self.batches()
+        first, second = sorted((batch / "results").glob("*_data.dat"))
+        self.assertIn("# proposal_probability = 1\n", first.read_text())
+        for log in (batch / "results").glob("*.log"):
+            self.assertIn(f"Production proposals: {3 * 4**3 * 512}\n", log.read_text())
+        command = ["python3", PROJECT / "z2_gauge/analyze_energy.py", first, second,
+                   "--block-size", "16"]
+        subprocess.run(command, capture_output=True, check=True)
+        # A legacy header implies p=0.5, so it cannot be pooled with p=1.
+        second.write_text(second.read_text().replace("# proposal_probability = 1\n", ""))
+        mixed = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(mixed.returncode, 0)
+        self.assertIn("proposal_probability", mixed.stderr)
+
     def test_z2_slurm_arrays_and_retry_use_gauge_inputs(self):
         settings = self.settings.replace("SIGMA=5", "MODEL=z2\nSTART=alternating\nN_THERM_BY_L=\"6:200\"")
         self.check_slurm_retry("z2", settings)
