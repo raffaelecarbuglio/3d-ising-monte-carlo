@@ -92,18 +92,14 @@ Those plaquettes start at `site` and `site - nu` for each `nu != mu`.
 
 ## Meaning of a sweep
 
-One sweep visits all 3 L^3 links in a fixed order. With probability p the
-simulator proposes a flip at the current link. It accepts a proposed flip
-if dE <= 0 and otherwise with probability `exp(-beta * dE)`.
+One sweep proposes exactly one flip for each of the 3 L^3 links in a
+fixed order, both during thermalization and production. Metropolis accepts
+a flip if dE <= 0 and otherwise with probability `exp(-beta * dE)`.
+At beta=0 every link would flip and every plaquette would return to its
+original value. The simulator therefore requires positive beta.
 
-The default p=0.5 uses the original random bit and preserves the old
-trajectories for a fixed seed. At p=1 every link gets a proposal, with
-no random draw for the proposal decision. The Metropolis acceptance rule
-is unchanged. For beta=0 the simulator rejects p=1 because flipping every
-link would restore every plaquette at the end of each sweep.
-
-The run summary prints the fraction of proposed flips accepted during
-production. Skipped visits are excluded.
+The run summary reports the number of proposals and the fraction accepted
+during production. The data header records `proposal_probability = 1`.
 
 ## Input
 
@@ -122,7 +118,7 @@ data_file = data/z2_energy.dat
 ```
 
 - `L`: integer from 2 to 512. The lattice stores 3 links and 6 neighbor indices per site.
-- `beta`: finite, nonnegative inverse temperature.
+- `beta`: finite, positive inverse temperature.
 - `n_therm`: nonnegative number of sweeps to discard before production.
 - `n_sweeps`: positive number of production sweeps.
 - `measure_every`: integer from 1 to `n_sweeps`. If it does not divide
@@ -132,10 +128,11 @@ data_file = data/z2_energy.dat
 - `data_file`: a new output filename, without spaces. Its parent directory
   must already exist. Paths are relative to the directory you run from.
 
-Optionally append `proposal_probability = 1` after `data_file`. In a
-campaign use `PROPOSAL_PROBABILITY=1`. The allowed range is 0 < p <= 1.
-The same p applies during thermalization and production. Keep this field
-when restarting a run. The data header records p.
+The proposal probability is fixed at 1. Rebuild with `make -B z2` before
+launching a new campaign. Remove any old `PROPOSAL_PROBABILITY` setting
+and any trailing `proposal_probability` input line. Old inputs without
+these fields now also propose every link. For historical batches,
+`--retry` uses the executable stored in the batch directory.
 
 The sweep counts and seed must fit in a C `int`. The lattice-size bound keeps
 link indices and total energies within the same integer type.
@@ -181,10 +178,9 @@ to save the sums for later resampling.
 - Local dE equals the difference of full energies for every link of random
   lattices with L = 2, 3, 4, including links across periodic boundaries.
 - Flipping the six links touching any site leaves every plaquette unchanged.
-- At beta=0 the measured energy moments agree with the independent-link
-  expectations, rather than remaining frozen after each sweep.
+- When every proposal is accepted, a full sweep reverses every link once.
 
-The implementation was also checked against enumeration of all 2^24 link
+The earlier 50% proposal implementation was also checked against enumeration of all 2^24 link
 assignments on the L=2 lattice. At beta = 0.25, 0.50, and 0.75, simulated
 first and second energy moments agreed with the exact results within 1.3
 estimated standard errors (using blocks of 500 sweeps). Address and undefined
