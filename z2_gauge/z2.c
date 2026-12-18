@@ -188,43 +188,57 @@ int z2_total_energy(const GaugeLattice *g)
     return energy;
 }
 
+static inline void propose_flip(GaugeLattice *g, int site, int mu,
+                                const double probability[3], Pcg32 *rng,
+                                SweepResult *result)
+{
+    result->proposed++;
+    /* The link borders two squares in each of the mu-nu and mu-rho planes.
+       A square's index uses the direction perpendicular to its plane. */
+    int nu = (mu + 1) % 3;
+    int rho = (mu + 2) % 3;
+    int squares[4] = {
+        3 * site + rho,
+        3 * neighbor(g, site, nu, -1) + rho,
+        3 * site + nu,
+        3 * neighbor(g, site, rho, -1) + nu
+    };
+    int dE = 0;
+    for (int i = 0; i < 4; i++)
+        dE += 2 * g->plaquettes[squares[i]];
+
+    if (dE <= 0 || pcg32_uniform(rng) < probability[dE / 4]) {
+        g->links[3 * site + mu] *= -1;
+        for (int i = 0; i < 4; i++)
+            g->plaquettes[squares[i]] *= -1;
+        result->accepted++;
+    }
+}
+
 SweepResult z2_metropolis_sweep(GaugeLattice *g, const double probability[3],
                                 double proposal_probability, Pcg32 *rng)
 {
     SweepResult result = {0, 0};
 
-    for (int site = 0; site < g->volume; site++) {
-        for (int mu = 0; mu < 3; mu++) {
-            /* Keep the original random stream for the default probability.
-               At p=1 we need no random draw to decide whether to propose. */
-            if (proposal_probability == 0.5) {
-                if (pcg32_bit(rng) == 0)
-                    continue;
-            } else if (proposal_probability < 1.0
-                       && pcg32_uniform(rng) >= proposal_probability) {
-                continue;
+    /* Select the proposal rule once per sweep, keeping the same link order. */
+    if (proposal_probability == 1.0) {
+        for (int site = 0; site < g->volume; site++) {
+            for (int mu = 0; mu < 3; mu++)
+                propose_flip(g, site, mu, probability, rng, &result);
+        }
+    } else if (proposal_probability == 0.5) {
+        /* Preserve the original random stream for the default probability. */
+        for (int site = 0; site < g->volume; site++) {
+            for (int mu = 0; mu < 3; mu++) {
+                if (pcg32_bit(rng))
+                    propose_flip(g, site, mu, probability, rng, &result);
             }
-
-            result.proposed++;
-            /* The link borders two squares in each of the mu-nu and mu-rho planes.
-               A square's index uses the direction perpendicular to its plane. */
-            int nu = (mu + 1) % 3;
-            int rho = (mu + 2) % 3;
-            int squares[4] = {
-                3 * site + rho,
-                3 * neighbor(g, site, nu, -1) + rho,
-                3 * site + nu,
-                3 * neighbor(g, site, rho, -1) + nu
-            };
-            int dE = 0;
-            for (int i = 0; i < 4; i++)
-                dE += 2 * g->plaquettes[squares[i]];
-
-            if (dE <= 0 || pcg32_uniform(rng) < probability[dE / 4]) {
-                g->links[3 * site + mu] *= -1;
-                for (int i = 0; i < 4; i++)
-                    g->plaquettes[squares[i]] *= -1;
-                result.accepted++;
+        }
+    } else {
+        for (int site = 0; site < g->volume; site++) {
+            for (int mu = 0; mu < 3; mu++) {
+                if (pcg32_uniform(rng) < proposal_probability)
+                    propose_flip(g, site, mu, probability, rng, &result);
             }
         }
     }
