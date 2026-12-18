@@ -33,6 +33,17 @@ settings in `campaigns/z2_clean.conf`, submit it with the same launcher.
 Choose a fresh `BASE_SEED` for a new batch, or use
 `bash submit_campaign.sh --retry BATCH` to rerun incomplete replicas.
 
+### Full-proposal thermalization check
+
+After rebuilding with `make -B z2`, run
+`bash submit_campaign.sh campaigns/z2_p100_500k.conf` for L=64 at beta=0.760856.
+The array splits 50 million sweeps into 100 replicas of 500,000 sweeps.
+`START=balanced` requires an even replica count and randomly selects half
+for ordered starts using the first seed at that point. The rest start random.
+With `N_THERM=0` and `MEASURE_EVERY=20`, each complete history contains
+25,000 measurements starting at sweep 20. Compare the two groups before
+choosing how much of each history to discard.
+
 ## Restart from a saved configuration
 
 Z2 saves the links and the sweep count every
@@ -81,18 +92,15 @@ Those plaquettes start at `site` and `site - nu` for each `nu != mu`.
 
 ## Meaning of a sweep
 
-One sweep visits all 3 L^3 links in a fixed order. At each visit, a fair coin
-decides whether to propose a flip. For a proposed flip, the usual Metropolis
-rule applies: accept if dE <= 0; otherwise accept with probability
-`exp(-beta * dE)`.
+One sweep visits all 3 L^3 links in a fixed order. With probability p the
+simulator proposes a flip at the current link. It accepts a proposed flip
+if dE <= 0 and otherwise with probability `exp(-beta * dE)`.
 
-The coin is the only change from the initial sketch. Without it, at beta=0
-every link would flip in each sweep, and every plaquette would return to its
-old value. The 50% skip preserves the equilibrium distribution: it reduces
-both the forward and reverse transition probabilities by the same factor.
-It changes the Monte Carlo dynamics, so this sweep is a different time unit
-from a sweep that proposes all 3 L^3 flips. On average it makes 1.5 L^3
-flip proposals. At beta=0, one pass generates independent random links.
+The default p=0.5 uses the original random bit and preserves the old
+trajectories for a fixed seed. At p=1 every link gets a proposal, with
+no random draw for the proposal decision. The Metropolis acceptance rule
+is unchanged. For beta=0 the simulator rejects p=1 because flipping every
+link would restore every plaquette at the end of each sweep.
 
 The run summary prints the fraction of proposed flips accepted during
 production. Skipped visits are excluded.
@@ -124,6 +132,11 @@ data_file = data/z2_energy.dat
 - `data_file`: a new output filename, without spaces. Its parent directory
   must already exist. Paths are relative to the directory you run from.
 
+Optionally append `proposal_probability = 1` after `data_file`. In a
+campaign use `PROPOSAL_PROBABILITY=1`. The allowed range is 0 < p <= 1.
+The same p applies during thermalization and production. Keep this field
+when restarting a run. The data header records p.
+
 The sweep counts and seed must fit in a C `int`. The lattice-size bound keeps
 link indices and total energies within the same integer type.
 
@@ -145,8 +158,9 @@ The script reports `C3 = <(E - <E>)^3> / L^3` and
 `C4 = (<(E - <E>)^4> - 3 * <(E - <E>)^2>^2) / L^3`.
 It accepts `.dat` and `.dat.gz`, including older pilot files with three
 columns (`sweep total_energy acceptance`). To pool replicas, pass their
-files together. They must share `L`, `beta`, and `measure_every`, with
-distinct seeds.
+files together. They must share `L`, `beta`, `measure_every` and
+`proposal_probability`, with distinct seeds. Headers without the proposal
+field are read as p=0.5.
 
 `--block-size` counts measurements. With `measure_every = 10`, a block of
 50 measurements spans 500 sweeps. Choose the block size by checking that the
