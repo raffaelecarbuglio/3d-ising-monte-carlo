@@ -223,8 +223,10 @@ SweepResult z2_metropolis_sweep(GaugeLattice *g, const double probability[3],
     /* Select the proposal rule once per sweep, keeping the same link order. */
     if (proposal_probability == 1.0) {
         for (int site = 0; site < g->volume; site++) {
-            for (int mu = 0; mu < 3; mu++)
-                propose_flip(g, site, mu, probability, rng, &result);
+            /* Constant directions let the compiler simplify the plaquette indices. */
+            propose_flip(g, site, 0, probability, rng, &result);
+            propose_flip(g, site, 1, probability, rng, &result);
+            propose_flip(g, site, 2, probability, rng, &result);
         }
     } else if (proposal_probability == 0.5) {
         /* Preserve the original random stream for the default probability. */
