@@ -9,7 +9,6 @@
 typedef struct {
     int L;
     double beta;
-    double proposal_probability;
     int n_therm;
     int n_sweeps;
     int measure_every;
@@ -36,14 +35,7 @@ static int read_input(const char *filename, Parameters *p)
                         " config_file = %511s data_file = %511s",
                         &p->L, &p->beta, &p->n_therm, &p->n_sweeps,
                         &p->measure_every, &p->seed, p->start, p->config_file, p->data_file);
-    /* Old inputs end at data_file and use the original fair coin. */
-    p->proposal_probability = 0.5;
     int trailing = fscanf(file, " %c", &extra);
-    if (trailing == 1) {
-        ungetc(extra, file);
-        if (fscanf(file, " proposal_probability = %lf", &p->proposal_probability) == 1)
-            trailing = fscanf(file, " %c", &extra);
-    }
     int read_error = ferror(file);
     int close_error = fclose(file);
 
@@ -55,16 +47,8 @@ static int read_input(const char *filename, Parameters *p)
         fprintf(stderr, "L must be between 2 and %d.\n", Z2_MAX_L);
         return 0;
     }
-    if (!isfinite(p->beta) || p->beta < 0.0) {
-        fprintf(stderr, "beta must be finite and nonnegative.\n");
-        return 0;
-    }
-    if (!(p->proposal_probability > 0.0 && p->proposal_probability <= 1.0)) {
-        fprintf(stderr, "Require 0 < proposal_probability <= 1.\n");
-        return 0;
-    }
-    if (p->beta == 0.0 && p->proposal_probability == 1.0) {
-        fprintf(stderr, "At beta=0, proposing every link freezes the plaquettes.\n");
+    if (!isfinite(p->beta) || p->beta <= 0.0) {
+        fprintf(stderr, "beta must be finite and positive for a full Metropolis sweep.\n");
         return 0;
     }
     if (p->n_therm < 0 || p->n_sweeps <= 0 || p->measure_every <= 0
@@ -131,13 +115,12 @@ static int run_simulation(const Parameters *p)
                 "# L = %d\n# beta = %.17g\n# seed = %d\n# start = %s\n"
                 "# n_therm = %d\n# n_sweeps = %d\n# measure_every = %d\n"
                 "# initial_sweep = %d\n"
-                "# proposal_probability = %.17g\n"
+                "# proposal_probability = 1\n"
                 "# sweep: one pass over 3*L^3 links\n"
                 "# measurement row k (starting at 1) is production sweep initial_sweep + k*measure_every\n"
                 "# columns: total_energy\n",
                 p->L, p->beta, p->seed, p->start,
-                p->n_therm, p->n_sweeps, p->measure_every, previous_sweeps,
-                p->proposal_probability) < 0
+                p->n_therm, p->n_sweeps, p->measure_every, previous_sweeps) < 0
         || fflush(data) != 0) {
         fprintf(stderr, "Cannot write the data header.\n");
         fclose(data);
@@ -150,15 +133,14 @@ static int run_simulation(const Parameters *p)
     printf("Thermalisation: %d sweeps.\n", p->n_therm);
     fflush(stdout);
     for (int sweep = 0; sweep < p->n_therm; sweep++)
-        z2_metropolis_sweep(&g, probability, p->proposal_probability, &rng);
+        z2_metropolis_sweep(&g, probability, &rng);
 
     printf("Production: %d sweeps, measurement every %d.\n",
            p->n_sweeps, p->measure_every);
     fflush(stdout);
     for (int sweep = 0; sweep < p->n_sweeps; sweep++) {
-        SweepResult result =
-            z2_metropolis_sweep(&g, probability, p->proposal_probability, &rng);
-        if (p->proposal_probability == 1.0 && result.proposed != 3 * g.volume) {
+        SweepResult result = z2_metropolis_sweep(&g, probability, &rng);
+        if (result.proposed != 3 * g.volume) {
             fprintf(stderr, "Expected one flip proposal per link.\n");
             ok = 0;
             break;
