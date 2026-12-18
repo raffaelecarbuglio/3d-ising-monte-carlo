@@ -27,7 +27,6 @@ for field in N_THERM N_SWEEPS MEASURE_EVERY BASE_SEED MAX_JOBS; do
     fi
 done
 if [[ "$MODEL" == ising ]]; then
-    [[ ! -v PROPOSAL_PROBABILITY ]] || fail "PROPOSAL_PROBABILITY requires MODEL=z2."
     max_size=1290
     [[ "${ALGORITHM:-}" == metropolis || "${ALGORITHM:-}" == wolff ]] || fail "Choose ALGORITHM=metropolis or wolff."
     SIGMA=${SIGMA:-0}
@@ -46,11 +45,7 @@ else
     max_size=512
     [[ ${ALGORITHM:-metropolis} == metropolis && ${SIGMA:-0} == 0 && ${LAMBDA:-0} == 0 ]] ||
         fail "MODEL=z2 currently supports clean Metropolis runs (SIGMA=0 and LAMBDA=0)."
-    if [[ -v PROPOSAL_PROBABILITY ]]; then
-        awk -v p="$PROPOSAL_PROBABILITY" 'BEGIN {
-            exit !(p ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/ && p+0 > 0 && p+0 <= 1)
-        }' || fail "Require 0 < PROPOSAL_PROBABILITY <= 1."
-    fi
+    [[ ! -v PROPOSAL_PROBABILITY ]] || fail "Z2 always proposes every link. Remove PROPOSAL_PROBABILITY."
     START=${START:-random}
     case "$START" in
         random|ordered|alternating|balanced) ;;
@@ -124,7 +119,7 @@ for row in "${BETA_GRID[@]}"; do
             fail "MEASURE_EVERY exceeds the production sweeps per replica for L=$L."
         fi
         if [[ "$MODEL" == z2 ]]; then
-            awk -v b="$beta" -v p="${PROPOSAL_PROBABILITY:-0.5}" 'BEGIN { exit (b+0 == 0 && p+0 == 1) }' ||
+            awk -v b="$beta" 'BEGIN { exit (b+0 == 0) }' ||
                 fail "At beta=0, proposing every link freezes the plaquettes."
             if [[ "$START" == balanced ]]; then
                 (( replicas % 2 == 0 )) || fail "START=balanced requires an even replica count."
@@ -170,9 +165,6 @@ start = $start
 EOF
             if [[ "$MODEL" == z2 ]]; then
                 printf 'config_file = %s\ndata_file = %s\n' "$config" "$data" >> "$input"
-                if [[ -v PROPOSAL_PROBABILITY ]]; then
-                    printf 'proposal_probability = %s\n' "$PROPOSAL_PROBABILITY" >> "$input"
-                fi
             else
                 cat >> "$input" <<EOF
 algorithm = $ALGORITHM

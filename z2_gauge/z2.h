@@ -15,7 +15,7 @@ typedef struct {
 } GaugeLattice;
 
 typedef struct {
-    int proposed;    /* attempted flips, excluding skipped links */
+    int proposed;    /* one proposal per link */
     int accepted;
 } SweepResult;
 
@@ -32,6 +32,6 @@ int z2_delta_energy(const GaugeLattice *g, int site, int mu);
 int z2_total_energy(const GaugeLattice *g);
 /* probability[dE / 4] gives the acceptance probability for dE = 4 or 8. */
 SweepResult z2_metropolis_sweep(GaugeLattice *g, const double probability[3],
-                                double proposal_probability, Pcg32 *rng);
+                                Pcg32 *rng);
 
 #endif
