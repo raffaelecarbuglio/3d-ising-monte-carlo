@@ -128,18 +128,18 @@ REFERENCE=""
         self.assertEqual(sum(p["start"] == "ordered" for p in inputs), 50)
         self.assertEqual(sum(p["start"] == "random" for p in inputs), 50)
         for p in inputs:
-            self.assertEqual((p["L"], p["beta"], p["proposal_probability"]),
-                             ("64", "0.760856000", "1"))
+            self.assertEqual((p["L"], p["beta"]), ("64", "0.760856000"))
+            self.assertNotIn("proposal_probability", p)
             self.assertEqual((p["n_therm"], p["n_sweeps"], p["measure_every"]),
                              ("0", "500000", "20"))
 
     def test_z2_proposal_validation_and_analysis(self):
         settings = self.settings.replace("SIGMA=5", "MODEL=z2")
-        for value in ("0", "nan", "1.01", "1\nBETA_GRID=('4 0')"):
-            self.conf.write_text(settings + f"PROPOSAL_PROBABILITY={value}\n")
+        for invalid in ("PROPOSAL_PROBABILITY=0.5", 'BETA_GRID=("4 0")'):
+            self.conf.write_text(settings + invalid + "\n")
             self.assertNotEqual(self.run_script("simulate.sh", "--prepare-only", self.conf).returncode, 0)
 
-        self.conf.write_text(settings + 'PROPOSAL_PROBABILITY=1\nBETA_GRID=("4 0.75:2")\n')
+        self.conf.write_text(settings + 'BETA_GRID=("4 0.75:2")\n')
         run = self.run_script("simulate.sh", self.conf)
         self.assertEqual(run.returncode, 0, run.stderr)
         batch, = self.batches()
